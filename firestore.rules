@@ -1,0 +1,79 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function owner() { return signed() && request.auth.token.email == 'runotox@gmail.com' && request.auth.token.email_verified; }
+
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function safeUser() {
+      return (!changed().hasAny(['phone']) || request.resource.data.get('phone', '') == '')
+        && (!changed().hasAny(['premiumUntil']) || request.resource.data.premiumUntil <= request.time.toMillis() + 32 * 86400000);
+    }
+    match /users/{uid} {
+      allow delete: if signed() && me() == uid;
+      allow read: if signed();
+      allow create: if owner() || (signed() && me() == uid && !request.resource.data.keys().hasAny(['isOwner','official']));
+      allow update: if owner() || (signed() && me() == uid && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isOwner','official']) && safeUser());
+      match /private/{d} { allow read, write: if signed() && me() == uid; }
+      match /blocked/{d} { allow read, write: if signed() && me() == uid; }
+      match /following/{d} { allow read: if signed(); allow write: if signed() && me() == uid; }
+      match /followers/{f} { allow read: if signed(); allow write: if signed() && (me() == f || me() == uid); }
+    }
+    match /usernames/{k} {
+      allow read: if signed();
+      allow delete: if signed() && resource.data.uid == me();
+      allow create: if signed() && request.resource.data.uid == me();
+      allow update: if signed() && resource.data.uid == me() && request.resource.data.uid == me();
+    }
+    match /pushTokens/{uid} { allow read, write: if signed() && me() == uid; }
+
+    match /chats/{id} {
+      allow get: if signed() && (resource == null || me() in resource.data.members);
+      allow list, delete: if signed() && me() in resource.data.members;
+      allow create: if signed() && me() in request.resource.data.members;
+      allow update: if signed() && me() in resource.data.members;
+      match /messages/{m} {
+        allow read, write: if signed() && (!exists(/databases/$(database)/documents/chats/$(id))
+          || me() in get(/databases/$(database)/documents/chats/$(id)).data.members);
+      }
+    }
+    match /calls/{id} {
+      allow get: if signed() && id.matches('.*' + me() + '.*');
+      allow list: if signed() && resource.data.calleeId == me();
+      allow write: if signed() && id.matches('.*' + me() + '.*');
+      match /{sub=**} { allow read, write: if signed() && id.matches('.*' + me() + '.*'); }
+    }
+    match /roulette/{uid} { allow read, write: if signed(); }
+    match /rouletteChats/{id}/{sub=**} { allow read, write: if signed() && id.matches('.*' + me() + '.*'); }
+
+    match /posts/{id} {
+      allow read: if true;
+      allow create: if owner() || (signed() && request.resource.data.authorUid == me());
+      allow update: if owner() || (signed() && (resource.data.authorUid == me() || changed().hasOnly(['views','likes','comments','reposts'])));
+      allow delete: if owner() || (signed() && resource.data.authorUid == me());
+      match /{sub=**} { allow read: if true; allow write: if signed(); }
+    }
+    match /products/{id} {
+      allow read: if true;
+      allow create: if owner() || (signed() && request.resource.data.sellerUid == me());
+      allow update: if owner() || (signed() && (resource.data.sellerUid == me() || changed().hasOnly(['views','viewers'])));
+      allow delete: if owner() || (signed() && resource.data.sellerUid == me());
+      match /{sub=**} { allow read: if true; allow write: if signed(); }
+    }
+    match /stories/{id} {
+      allow read: if true;
+      allow create: if owner() || (signed() && request.resource.data.authorId == me());
+      allow update: if owner() || (signed() && (resource.data.authorId == me() || changed().hasOnly(['viewers','likes','replies'])));
+      allow delete: if owner() || (signed() && resource.data.authorId == me());
+    }
+    match /orders/{id} {
+      allow create: if signed();
+      allow read, update: if owner() || (signed() && resource.data.sellerUid == me());
+      allow read: if signed() && resource.data.buyerUid == me();
+    }
+    match /reports/{id} { allow create: if signed(); allow read, update, delete: if owner(); }
+    match /music/{id} { allow read: if true; allow write: if owner(); }
+    match /battles/{id} { allow read, write: if true; }
+  }
+}
